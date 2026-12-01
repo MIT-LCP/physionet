@@ -30,7 +30,7 @@ import pandas as pd
 import requests
 
 from physionet.api.client import PhysioNetClient
-from physionet.api.exceptions import ForbiddenError, NotFoundError
+from physionet.api.exceptions import BadRequestError, ForbiddenError, NotFoundError
 from physionet.api.models import PublishedProject
 from physionet.auth import resolve_credentials
 from physionet.download import (
@@ -271,26 +271,37 @@ def list_projects(
 
     Raises:
         TypeError: If resource_type is not a string or None
+        ValueError: If PhysioNet has no projects of resource_type
         ConnectionError: If PhysioNet cannot be reached
     """
     if resource_type is not None and not isinstance(resource_type, str):
         raise TypeError("resource_type must be a string or None")
+    unknown_type = ValueError(f"PhysioNet has no resource type {resource_type!r}")
     with _Remote(base_url, username, password, token) as remote:
         try:
-            projects = remote.client.projects.list_published()
+            if all_versions:
+                projects = remote.client.projects.list_published()
+            else:
+                # An empty search lists the latest version of every project,
+                # filtered by type on the server.
+                try:
+                    projects = remote.client.projects.search(
+                        "", resource_type=None if resource_type is None else [resource_type]
+                    )
+                except BadRequestError:
+                    raise unknown_type from None
         except (requests.ConnectionError, requests.Timeout) as exc:
             raise ConnectionError(
                 f"Could not reach PhysioNet to list its projects. ({type(exc).__name__})"
             ) from None
 
-    wanted = None if resource_type is None else resource_type.casefold()
-    selected = [
-        project
-        for project in projects
-        if (all_versions or project.is_latest_version)
-        and (wanted is None or (project.resource_type or "").casefold() == wanted)
-    ]
-    return sorted(selected, key=lambda project: (project.slug, project.publish_date))
+    if all_versions and resource_type is not None:
+        wanted = resource_type.casefold()
+        types = {(project.resource_type or "").casefold() for project in projects}
+        if wanted not in types:
+            raise unknown_type
+        projects = [p for p in projects if (p.resource_type or "").casefold() == wanted]
+    return sorted(projects, key=lambda project: (project.slug, project.publish_date))
 
 
 class _Remote:

@@ -537,7 +537,8 @@ for project in databases:
 
 Only the latest version of each project is listed, sorted by slug; pass
 `all_versions=True` to list every version. Without a resource type, projects of
-every type (databases, software, challenges and models) are listed.
+every type (databases, software, challenges and models) are listed. An
+unknown resource type raises `ValueError`.
 
 **Pin the version** for reproducible analyses. With a version, a file that has
 been loaded once is read from the cache without contacting PhysioNet, so it
