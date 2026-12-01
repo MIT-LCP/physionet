@@ -31,6 +31,7 @@ import requests
 
 from physionet.api.client import PhysioNetClient
 from physionet.api.exceptions import ForbiddenError, NotFoundError
+from physionet.api.models import PublishedProject
 from physionet.auth import resolve_credentials
 from physionet.download import (
     _configure_manifest_retries,
@@ -234,6 +235,62 @@ def latest_version(
             raise ConnectionError(
                 f"Could not reach PhysioNet to find the latest version of {slug}. ({type(exc).__name__})"
             ) from None
+
+
+def list_projects(
+    resource_type: Optional[str] = None,
+    *,
+    all_versions: bool = False,
+    username: Optional[str] = None,
+    password: Optional[str] = None,
+    token: Optional[str] = None,
+    base_url: str = DEFAULT_BASE_URL,
+) -> List[PublishedProject]:
+    """
+    List the projects published on PhysioNet.
+
+    The list includes projects that need credentials or a signed data use
+    agreement to access. Each item has the project's slug, version, title,
+    resource type, access policy, and other metadata. It is looked up online
+    each time.
+
+    Args:
+        resource_type: Only list projects of this type, such as "database",
+            "software", "challenge" or "model" (in any letter case). If None,
+            projects of every type are listed.
+        all_versions: List every published version of each project, instead of
+            only the latest.
+        username: PhysioNet username (or use PHYSIONET_USERNAME env var)
+        password: PhysioNet password (or use PHYSIONET_PASSWORD env var)
+        token: PhysioNet access token (or use PHYSIONET_TOKEN env var).
+            Without credentials, the sign-in saved by `physionet login` is used.
+        base_url: PhysioNet base URL
+
+    Returns:
+        PublishedProject objects, sorted by slug and then by publication date
+
+    Raises:
+        TypeError: If resource_type is not a string or None
+        ConnectionError: If PhysioNet cannot be reached
+    """
+    if resource_type is not None and not isinstance(resource_type, str):
+        raise TypeError("resource_type must be a string or None")
+    with _Remote(base_url, username, password, token) as remote:
+        try:
+            projects = remote.client.projects.list_published()
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            raise ConnectionError(
+                f"Could not reach PhysioNet to list its projects. ({type(exc).__name__})"
+            ) from None
+
+    wanted = None if resource_type is None else resource_type.casefold()
+    selected = [
+        project
+        for project in projects
+        if (all_versions or project.is_latest_version)
+        and (wanted is None or (project.resource_type or "").casefold() == wanted)
+    ]
+    return sorted(selected, key=lambda project: (project.slug, project.publish_date))
 
 
 class _Remote:
