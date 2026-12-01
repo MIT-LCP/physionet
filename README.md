@@ -524,6 +524,22 @@ uses the AWS open data mirror when a dataset is on it, and PhysioNet otherwise
 (with a `base_url` other than https://physionet.org, it uses that server);
 `source="physionet"` or `source="aws"` picks one.
 
+`list_projects()` lists the projects published on PhysioNet, including those
+that need credentials or a signed agreement to access. Each item has the
+project's `slug`, `version`, `title`, `resource_type`, `access_policy`, and
+other metadata:
+
+```python
+databases = physionet.list_projects("database")
+for project in databases:
+    print(project.slug, project.version, project.title)
+```
+
+Only the latest version of each project is listed, sorted by slug; pass
+`all_versions=True` to list every version. Without a resource type, projects of
+every type (databases, software, challenges and models) are listed. An
+unknown resource type raises `ValueError`.
+
 **Pin the version** for reproducible analyses. With a version, a file that has
 been loaded once is read from the cache without contacting PhysioNet, so it
 works offline. Without one, the latest version is looked up online each time.

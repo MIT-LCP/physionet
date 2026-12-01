@@ -1,5 +1,5 @@
 from .client import PhysioNetClient
-from .models import AccessRequirement, ProjectAccessStatus
+from .models import AccessRequirement, ProjectAccessStatus, PublishedProject
 from .exceptions import (
     PhysioNetAPIError,
     BadRequestError,
@@ -12,6 +12,7 @@ __all__ = [
     "PhysioNetClient",
     "AccessRequirement",
     "ProjectAccessStatus",
+    "PublishedProject",
     "PhysioNetAPIError",
     "BadRequestError",
     "ForbiddenError",

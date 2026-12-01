@@ -1,7 +1,7 @@
 from physionet.api import PhysioNetClient
 from physionet.validate import validate_dataset, ValidationConfig, ValidationResult
 from physionet.download import download
-from physionet.data import fetch, latest_version, load
+from physionet.data import fetch, latest_version, list_projects, load
 from physionet.preview import head, tables
 from physionet.auth import login, logout
 from physionet.cache import clean_cache, list_cache
@@ -22,6 +22,7 @@ __all__ = [
     "fetch",
     "load",
     "latest_version",
+    "list_projects",
     "head",
     "tables",
     "login",
