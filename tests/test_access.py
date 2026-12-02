@@ -215,6 +215,48 @@ def test_access_cli_saved_username_does_not_prompt(capsys):
     assert "password" not in capsys.readouterr().err
 
 
+def test_access_cli_token_with_http_server_is_a_clear_error(monkeypatch, capsys):
+    monkeypatch.setenv("PHYSIONET_TOKEN", "pnpat_test-token")
+    with requests_mock.Mocker() as mock:
+        assert run_cli("access", "mimiciv", "--base-url", "http://staging.example.org") == 1
+    assert mock.request_history == []
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == (
+        "PHYSIONET_TOKEN is only sent over HTTPS, so it cannot be used with http://staging.example.org. "
+        "Use --username or --anonymous instead.\n"
+    )
+
+
+def test_access_cli_environment_username_uses_matching_saved_sign_in(monkeypatch, capsys):
+    from physionet import auth
+    auth._save_login("https://physionet.org", {
+        "access_token": "saved-access", "refresh_token": "saved-refresh",
+        "expires_at": 9999999999, "username": "researcher",
+    })
+    monkeypatch.setenv("PHYSIONET_USERNAME", "researcher")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    with requests_mock.Mocker() as mock:
+        mock.get(ACCESS_URL, json=ACCESS)
+        assert run_cli("access", "mimiciv") == 0
+    assert mock.last_request.headers["Authorization"] == "Bearer saved-access"
+    assert "CITI training: pending" in capsys.readouterr().out
+
+
+def test_access_cli_environment_username_for_another_account_needs_a_password(monkeypatch, capsys):
+    from physionet import auth
+    auth._save_login("https://physionet.org", {
+        "access_token": "saved-access", "refresh_token": "saved-refresh",
+        "expires_at": 9999999999, "username": "researcher",
+    })
+    monkeypatch.setenv("PHYSIONET_USERNAME", "another-account")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    with requests_mock.Mocker() as mock:
+        assert run_cli("access", "mimiciv") == 1
+    assert mock.request_history == []
+    assert "PHYSIONET_PASSWORD" in capsys.readouterr().err
+
+
 def test_access_cli_token_cannot_select_a_username(monkeypatch, capsys):
     monkeypatch.setenv("PHYSIONET_TOKEN", "pnpat_test-token")
     with requests_mock.Mocker() as mock:

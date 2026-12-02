@@ -626,14 +626,23 @@ def _handle_access(args):
         password = args.password or os.getenv("PHYSIONET_PASSWORD")
         token = None
         use_saved_login = False
-        if args.username and not password and allows_tokens(args.base_url):
-            saved = load_saved_login(args.base_url)
-            if saved and saved.get("username") == args.username:
-                username = None
-                use_saved_login = True
     else:
         username, password, token = resolve_credentials()
         use_saved_login = True
+        if token and not allows_tokens(args.base_url):
+            print(
+                f"PHYSIONET_TOKEN is only sent over HTTPS, so it cannot be used with {args.base_url}. "
+                "Use --username or --anonymous instead.",
+                file=sys.stderr,
+            )
+            return 1
+    # A username without a password, from --username or PHYSIONET_USERNAME,
+    # uses the saved sign-in when it is for the same account.
+    if username and not password and allows_tokens(args.base_url):
+        saved = load_saved_login(args.base_url)
+        if saved and saved.get("username") == username:
+            username = None
+            use_saved_login = True
 
     client_options = dict(
         base_url=args.base_url, username=username, password=password,

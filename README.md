@@ -180,10 +180,12 @@ directly from PhysioNet for the selected version. It uses `PHYSIONET_TOKEN`
 or the sign-in saved by `physionet login` to check the token owner's own
 access, including credentialing, training, and data use agreements. A token
 cannot select another account. To check with a username and password instead,
-pass `--username`; it prompts for a password in a terminal. If that username
-matches the saved sign-in, the command uses the sign-in without prompting.
-For unattended username/password use, set `PHYSIONET_USERNAME` and
-`PHYSIONET_PASSWORD`. Without credentials, the check is anonymous; use
+pass `--username`; it prompts for a password in a terminal. If the username,
+from `--username` or `PHYSIONET_USERNAME`, matches the saved sign-in and no
+password is given, the command uses the sign-in without prompting. For
+unattended username/password use, set `PHYSIONET_USERNAME` and
+`PHYSIONET_PASSWORD`. Tokens are only sent over HTTPS, so with an `http://`
+server use `--username` or `--anonymous`. Without credentials, the check is anonymous; use
 `--anonymous` to force that even when signed in. Omit `--version` to ask the
 server for its latest published version. A successful status lookup exits
 with `0` even if access is pending; check `authenticated` and `can_download`
