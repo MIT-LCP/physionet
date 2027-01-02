@@ -263,14 +263,25 @@ def _validate_csv_structure(csv_file: Path, base_path: Path, result: CheckResult
             )
         )
     except csv.Error as e:
-        result.issues.append(
-            ValidationIssue(
-                severity=Severity.ERROR,
-                category=CheckCategory.INTEGRITY,
-                file=str(csv_file.relative_to(base_path)),
-                message=f"CSV file has an unterminated quoted field: {str(e)}",
+        error_msg = str(e)
+        if "larger than field limit" in error_msg.lower():
+            result.issues.append(
+                ValidationIssue(
+                    severity=Severity.WARNING,
+                    category=CheckCategory.INTEGRITY,
+                    file=str(csv_file.relative_to(base_path)),
+                    message=f"CSV field exceeds the field size limit: {error_msg}",
+                )
             )
-        )
+        else:
+            result.issues.append(
+                ValidationIssue(
+                    severity=Severity.ERROR,
+                    category=CheckCategory.INTEGRITY,
+                    file=str(csv_file.relative_to(base_path)),
+                    message=f"CSV parse error: {error_msg}",
+                )
+            )
     except Exception as e:
         result.issues.append(
             ValidationIssue(

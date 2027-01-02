@@ -303,6 +303,31 @@ class TestIntegrityChecks:
 
         assert any("encoding" in issue.message.lower() for issue in result.issues)
 
+    def test_csv_field_size_limit(self, tmp_path):
+        """Fields at the CSV field size limit pass; one over it warns."""
+        import csv
+
+        limit = csv.field_size_limit()
+        at_limit = tmp_path / "at_limit.csv"
+        at_limit.write_text(f'id,data\n1,{"a" * limit}\n')
+
+        config = ValidationConfig()
+        result = check_integrity(tmp_path, config)
+
+        assert [i for i in result.issues if i.file == "at_limit.csv"] == []
+        assert result.error_count == 0
+
+        over_limit = tmp_path / "over_limit.csv"
+        over_limit.write_text(f'id,data\n1,{"a" * (limit + 1)}\n')
+
+        result2 = check_integrity(tmp_path, config)
+
+        findings = [i for i in result2.issues if i.file == "over_limit.csv"]
+        assert len(findings) == 1
+        assert "field size limit" in findings[0].message.lower()
+        assert findings[0].severity == Severity.WARNING
+        assert result2.error_count == 0
+
 
 class TestQualityChecks:
     """Tests for data quality validation checks."""
