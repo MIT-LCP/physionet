@@ -55,6 +55,8 @@ physionet = "physionet.cli:main"
 [project.urls]
 homepage = "https://github.com/MIT-LCP/physionet"
 repository = "https://github.com/MIT-LCP/physionet"
+issues = "https://github.com/MIT-LCP/physionet/issues"
+changelog = "https://github.com/MIT-LCP/physionet/releases"
 
 [tool.hatch.build.targets.sdist]
 # Allow-list: only these paths go into the source package. Anything else in
