@@ -34,13 +34,6 @@ class CsvLayout:
             next(rows, None)
         return columns, rows
 
-    def dict_reader(self, stream: TextIO) -> csv.DictReader:
-        """Read data rows under the layout's column names."""
-        reader = csv.DictReader(stream, fieldnames=self.columns)
-        for _ in range(self.metadata_rows):
-            next(reader, None)
-        return reader
-
 
 def is_unix_timestamp(value: str) -> bool:
     """Recognize nine- or ten-digit Unix seconds, including shifted dates."""
