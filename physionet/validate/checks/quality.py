@@ -1,5 +1,6 @@
 """Data quality validation checks."""
 
+from collections import Counter
 from pathlib import Path
 from typing import Optional, Callable
 
@@ -46,11 +47,9 @@ def _check_csv_quality(csv_file: Path, base_path: Path, config: ValidationConfig
     try:
         layout = get_csv_layout(csv_file)
         with open(csv_file, "r", encoding="utf-8") as f:
-            reader = layout.dict_reader(f)
-            columns = reader.fieldnames or []
-
-            # Track column statistics
-            column_stats = {col: {"total": 0, "missing": 0, "values": []} for col in columns}
+            columns, reader = layout.columns_and_rows(f)
+            name_counts = Counter(columns)
+            column_stats = [{"total": 0, "missing": 0, "values": []} for _ in columns]
 
             # Determine if we should sample this file
             rows_scanned = 0
@@ -84,40 +83,45 @@ def _check_csv_quality(csv_file: Path, base_path: Path, config: ValidationConfig
                     break
                 rows_scanned += 1
 
-                for col, value in row.items():
-                    if col not in column_stats:
-                        continue  # Integrity reports surplus fields in malformed rows.
-                    column_stats[col]["total"] += 1
+                # Missing trailing fields count as empty. Integrity reports surplus fields.
+                for index, col in enumerate(columns):
+                    value = row[index] if index < len(row) else None
+                    stats = column_stats[index]
+                    stats["total"] += 1
 
                     # Check for missing values
                     if not value or value.strip() in ("", "NA", "N/A", "NULL", "null", "None", "NaN"):
-                        column_stats[col]["missing"] += 1
+                        stats["missing"] += 1
                     else:
                         # Store value for range checking if configured
                         if col.lower().replace("_", " ") in [k.lower().replace("_", " ") for k in config.value_ranges]:
                             try:
                                 numeric_value = float(value.strip())
-                                column_stats[col]["values"].append(numeric_value)
+                                stats["values"].append(numeric_value)
                             except ValueError:
                                 pass
 
             # Analyze results
-            for col, stats in column_stats.items():
+            for index, (col, stats) in enumerate(zip(columns, column_stats), start=1):
                 if stats["total"] == 0:
                     continue
+
+                label = f"'{col}'"
+                if name_counts[col] > 1:
+                    label += f" (column {index})"
 
                 # Check missing value threshold
                 missing_ratio = stats["missing"] / stats["total"]
                 if stats["missing"] and missing_ratio >= config.missing_value_threshold:
                     if not partial_scan and stats["missing"] == stats["total"]:
-                        message = f"Column '{col}' is completely empty (100% missing values)"
-                        suggestion = f"Consider removing empty column '{col}' or adding data"
+                        message = f"Column {label} is completely empty (100% missing values)"
+                        suggestion = f"Consider removing empty column {label} or adding data"
                     else:
                         message = (
-                            f"Column '{col}' has missing values in {stats['missing']} of "
+                            f"Column {label} has missing values in {stats['missing']} of "
                             f"{stats['total']} rows checked ({missing_ratio:.1%}){scan_scope}"
                         )
-                        suggestion = f"Review missing values in column '{col}'"
+                        suggestion = f"Review missing values in column {label}"
                     result.issues.append(
                         ValidationIssue(
                             severity=Severity.WARNING,
@@ -141,7 +145,7 @@ def _check_csv_quality(csv_file: Path, base_path: Path, config: ValidationConfig
                                         file=str(csv_file.relative_to(base_path)),
                                         column=col,
                                         value=str(value),
-                                        message=f"Value {value} in '{col}' outside expected range [{min_val}, {max_val}]",
+                                        message=f"Value {value} in {label} outside expected range [{min_val}, {max_val}]",
                                         suggestion="Verify data accuracy or adjust validation ranges",
                                     )
                                 )

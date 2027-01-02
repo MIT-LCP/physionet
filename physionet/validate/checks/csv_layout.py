@@ -2,7 +2,7 @@
 
 import csv
 from dataclasses import dataclass
-from typing import Optional, TextIO, Tuple
+from typing import Iterator, Optional, Sequence, TextIO, Tuple
 
 
 @dataclass(frozen=True)
@@ -25,12 +25,14 @@ class CsvLayout:
     # Columns whose Unix timestamps are not reported as phone numbers.
     unix_timestamp_columns: Tuple[str, ...] = ()
 
-    def dict_reader(self, stream: TextIO) -> csv.DictReader:
-        """Read data rows under the layout's column names."""
-        reader = csv.DictReader(stream, fieldnames=self.columns)
+    def columns_and_rows(self, stream: TextIO) -> Tuple[Sequence[str], Iterator[list[str]]]:
+        """Keep repeated column names separate and skip blank lines before counting metadata or sampling."""
+        records = csv.reader(stream)
+        columns = self.columns if self.columns is not None else next(records, [])
+        rows = (row for row in records if row)
         for _ in range(self.metadata_rows):
-            next(reader, None)
-        return reader
+            next(rows, None)
+        return columns, rows
 
 
 def is_unix_timestamp(value: str) -> bool:

@@ -397,6 +397,32 @@ class TestQualityChecks:
         (tmp_path / "data.csv").write_text("id,value\n1,4\n2,8\n")
         assert not check_quality(tmp_path, ValidationConfig(missing_value_threshold=0)).issues
 
+    @pytest.mark.parametrize("sample", [False, True])
+    def test_repeated_headers_keep_separate_quality_checks(self, tmp_path, sample):
+        (tmp_path / "data.csv").write_text(
+            "hr,hr,temp,temp\n"
+            "\n"
+            ",80,500,25\n"
+            "75,80,25,25\n"
+        )
+        config = ValidationConfig(max_rows_to_scan=1, sample_large_files=sample, value_ranges={"temp": (0, 50)})
+
+        issues = check_quality(tmp_path, config).issues
+
+        assert [issue.column for issue in issues] == ["hr", "temp"]
+        assert "(column 1) has missing values in 1 of 1 rows checked" in issues[0].message
+        assert "(column 3) outside expected range" in issues[1].message
+
+    def test_repeated_headers_count_short_rows_and_ignore_surplus_fields(self, tmp_path):
+        (tmp_path / "data.csv").write_text("hr,hr\n80\n90,,500\n")
+        config = ValidationConfig(value_ranges={"hr": (20, 300)})
+
+        issues = check_quality(tmp_path, config).issues
+
+        assert len(issues) == 1
+        assert issues[0].column == "hr"
+        assert "(column 2) is completely empty" in issues[0].message
+
     def test_detects_out_of_range_values(self, tmp_path):
         """Test that out-of-range values are detected."""
         csv_file = tmp_path / "data.csv"
