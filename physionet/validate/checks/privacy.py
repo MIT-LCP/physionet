@@ -237,7 +237,13 @@ def _check_csv_privacy(
                         date_finder.scan(value, True, date_ranges, label)
 
         with open(csv_file, "r", encoding="utf-8") as f:
-            reader = layout.dict_reader(f)
+            # DictReader would discard earlier fields with the same column name.
+            records = csv.reader(f)
+            columns = layout.columns if layout.columns is not None else next(records, [])
+            # Skip blank lines as DictReader does, before counting metadata or sampling.
+            reader = (row for row in records if row)
+            for _ in range(layout.metadata_rows):
+                next(reader, None)
 
             # Determine if we should sample this file
             rows_scanned = 0
@@ -269,39 +275,37 @@ def _check_csv_privacy(
                     break
                 rows_scanned += 1
 
-                for raw_col, raw_value in row.items():
-                    # DictReader stores surplus CSV fields under a None key.
+                for index, value in enumerate(row):
+                    raw_col = columns[index] if index < len(columns) else None
                     col = raw_col if raw_col is not None else "extra field"
-                    values = raw_value if isinstance(raw_value, list) else [raw_value]
-                    for value in values:
-                        if not value:
+                    if not value:
+                        continue
+
+                    value_str = str(value).strip()
+
+                    if date_finder:
+                        unix_allowed = raw_col is not None and (
+                            raw_col in layout.unix_timestamp_columns
+                            or is_time_like_column(raw_col)
+                        )
+                        date_finder.scan(value_str, unix_allowed, date_ranges, col)
+
+                    for pattern, pattern_name in pattern_info:
+                        if (pattern_name == "phone number"
+                                and raw_col in layout.unix_timestamp_columns
+                                and is_unix_timestamp(value_str)):
                             continue
+                        if pattern.search(value_str):
+                            phi_columns.setdefault(col, set()).add(pattern_name)
 
-                        value_str = str(value).strip()
-
-                        if date_finder:
-                            unix_allowed = raw_col is not None and (
-                                raw_col in layout.unix_timestamp_columns
-                                or is_time_like_column(raw_col)
-                            )
-                            date_finder.scan(value_str, unix_allowed, date_ranges, col)
-
-                        for pattern, pattern_name in pattern_info:
-                            if (pattern_name == "phone number"
-                                    and raw_col in layout.unix_timestamp_columns
-                                    and is_unix_timestamp(value_str)):
-                                continue
-                            if pattern.search(value_str):
-                                phi_columns.setdefault(col, set()).add(pattern_name)
-
-                        # Check for age violations (only track if not already found in this column)
-                        if col not in age_columns and "age" in col.lower():
-                            try:
-                                age_value = float(value_str)
-                                if age_value > config.allowed_age_max:
-                                    age_columns.add(col)
-                            except ValueError:
-                                pass
+                    # Check for age violations (only track if not already found in this column)
+                    if col not in age_columns and "age" in col.lower():
+                        try:
+                            age_value = float(value_str)
+                            if age_value > config.allowed_age_max:
+                                age_columns.add(col)
+                        except ValueError:
+                            pass
 
         # Report one issue per column type with specific pattern info
         for col, pattern_names in phi_columns.items():

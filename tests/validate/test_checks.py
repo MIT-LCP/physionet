@@ -426,6 +426,34 @@ class TestPrivacyChecks:
         # Dates alone should not be flagged
         assert result.error_count == 0
 
+    @pytest.mark.parametrize("sample_large_files", [False, True])
+    def test_scans_repeated_csv_columns_by_position(self, tmp_path, sample_large_files):
+        (tmp_path / "data.csv").write_text(
+            "contact,contact,age,age\n"
+            "\n"
+            "test@example.org,none,92,40\n"
+            "none,none,30,31\n"
+        )
+        config = ValidationConfig(max_rows_to_scan=1, sample_large_files=sample_large_files)
+
+        result = check_privacy(tmp_path, config)
+
+        assert {issue.column for issue in result.issues} == {"contact", "age"}
+        assert any("email address" in issue.message for issue in result.issues)
+
+    def test_repeated_csv_columns_report_each_pattern_once(self, tmp_path):
+        (tmp_path / "data.csv").write_text(
+            "contact,contact\n"
+            "first@example.org,second@example.org\n"
+            "third@example.org\n"
+        )
+
+        result = check_privacy(tmp_path, ValidationConfig())
+
+        assert len(result.issues) == 1
+        assert result.issues[0].column == "contact"
+        assert "email address" in result.issues[0].message
+
     def test_detects_email_addresses(self, tmp_path):
         """Test that email addresses are detected as PHI."""
         csv_file = tmp_path / "data.csv"
