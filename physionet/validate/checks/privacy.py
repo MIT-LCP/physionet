@@ -237,13 +237,7 @@ def _check_csv_privacy(
                         date_finder.scan(value, True, date_ranges, label)
 
         with open(csv_file, "r", encoding="utf-8") as f:
-            # DictReader would discard earlier fields with the same column name.
-            records = csv.reader(f)
-            columns = layout.columns if layout.columns is not None else next(records, [])
-            # Skip blank lines as DictReader does, before counting metadata or sampling.
-            reader = (row for row in records if row)
-            for _ in range(layout.metadata_rows):
-                next(reader, None)
+            columns, reader = layout.columns_and_rows(f)
 
             # Determine if we should sample this file
             rows_scanned = 0
