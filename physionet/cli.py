@@ -324,7 +324,7 @@ def main():
         "--max-rows",
         type=int,
         metavar="N",
-        help="Maximum rows to scan per CSV file (default: 10000)",
+        help="Maximum rows to scan per CSV file (default: 10000, or every row with --no-sampling)",
     )
     preflight_parser.add_argument(
         "--no-duplicate-check",
@@ -1102,6 +1102,8 @@ def _handle_preflight(args):
     # Configure sampling options
     if args.no_sampling:
         config.sample_large_files = False
+        # Scan every row, unless --max-rows also sets a limit
+        config.max_rows_to_scan = None
     if args.max_rows:
         config.max_rows_to_scan = args.max_rows
     if args.no_duplicate_check:
