@@ -29,18 +29,21 @@ STANDARD_PHYSIONET_CITATIONS = (
     Citation(
         text=(
             "Pollard T, Moody BE, Lehman L, Gow B, Fernandes C, Xie C, Johnson A, Mark RG, Heldt T. "
-            "PhysioNet as a Global Platform for Biomedical Research. Nature Health. 2026;1:792-795. "
+            "PhysioNet as a global platform for biomedical research. Nature Health. 2026;1(8):792-795. "
             "doi:10.1038/s44360-026-00096-z."
         ),
         bibtex=(
             "@article{pollard_physionet_2026,\n"
-            "  author = {Pollard, Tom and Moody, Benjamin and Lehman, Li-Wei and Gow, Brian and "
-            "Fernandes, Chrystinne and Xie, Chen and Johnson, Alistair and Mark, Roger and Heldt, Thomas},\n"
-            "  title = {{PhysioNet} as a Global Platform for Biomedical Research},\n"
+            "  author = {Pollard, Tom and Moody, Benjamin E. and Lehman, Li-wei H. and Gow, Brian J. and "
+            "Fernandes, Chrystinne and Xie, Chen and Johnson, Alistair and Mark, Roger G. and Heldt, Thomas},\n"
+            "  title = {{PhysioNet} as a global platform for biomedical research},\n"
             "  journal = {Nature Health},\n"
             "  year = {2026},\n"
+            "  month = aug,\n"
             "  volume = {1},\n"
+            "  number = {8},\n"
             "  pages = {792--795},\n"
+            "  issn = {3005-0693},\n"
             "  doi = {10.1038/s44360-026-00096-z},\n"
             "  url = {https://doi.org/10.1038/s44360-026-00096-z}\n"
             "}"
