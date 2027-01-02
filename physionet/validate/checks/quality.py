@@ -1,11 +1,11 @@
 """Data quality validation checks."""
 
-import csv
 from pathlib import Path
 from typing import Optional, Callable
 
 from physionet.validate.models import CheckResult, ValidationIssue, CheckCategory, Severity
-from physionet.validate.config import ValidationConfig
+from physionet.validate.config import ValidationConfig, is_ignored_path
+from physionet.validate.checks.csv_formats import find_files_by_suffix, get_csv_layout
 
 
 def check_quality(path: Path, config: ValidationConfig, progress_callback: Optional[Callable[[str], None]] = None) -> CheckResult:
@@ -28,12 +28,12 @@ def check_quality(path: Path, config: ValidationConfig, progress_callback: Optio
     result = CheckResult(category=CheckCategory.QUALITY)
 
     # Find and validate CSV files
-    csv_files = list(path.rglob("*.csv"))
+    csv_files = find_files_by_suffix(path, ".csv")
     for i, csv_file in enumerate(csv_files):
         if progress_callback:
             progress_callback(f"Checking {csv_file.name} ({i+1}/{len(csv_files)} CSV files)")
 
-        if any(p in str(csv_file) for p in config.ignore_patterns):
+        if is_ignored_path(csv_file, path, config.ignore_patterns):
             continue
 
         _check_csv_quality(csv_file, path, config, result)
@@ -44,14 +44,19 @@ def check_quality(path: Path, config: ValidationConfig, progress_callback: Optio
 def _check_csv_quality(csv_file: Path, base_path: Path, config: ValidationConfig, result: CheckResult) -> None:
     """Check quality metrics for a CSV file."""
     try:
+        layout = get_csv_layout(csv_file)
         with open(csv_file, "r", encoding="utf-8") as f:
-            reader = csv.DictReader(f)
+            reader = layout.dict_reader(f)
+            columns = reader.fieldnames or []
 
             # Track column statistics
-            column_stats = {col: {"total": 0, "missing": 0, "values": []} for col in reader.fieldnames or []}
+            column_stats = {col: {"total": 0, "missing": 0, "values": []} for col in columns}
 
             # Determine if we should sample this file
             rows_scanned = 0
+            partial_scan = False
+            # Says which rows were checked when not all of them were
+            scan_scope = ""
             max_rows = config.max_rows_to_scan
 
             # Sample if enabled and file is large
@@ -60,9 +65,9 @@ def _check_csv_quality(csv_file: Path, base_path: Path, config: ValidationConfig
                 total_rows = len(all_rows)
 
                 if total_rows > max_rows:
+                    partial_scan = True
+                    scan_scope = f", in a sample of the file's {total_rows} rows"
                     # Sample evenly distributed rows
-                    import random
-                    random.seed(42)  # Deterministic sampling
                     step = total_rows / max_rows
                     sampled_indices = [int(i * step) for i in range(max_rows)]
                     rows_to_scan = [all_rows[i] for i in sampled_indices]
@@ -74,10 +79,14 @@ def _check_csv_quality(csv_file: Path, base_path: Path, config: ValidationConfig
             for row in rows_to_scan:
                 # Stop if we've hit the limit (when not sampling)
                 if max_rows and not config.sample_large_files and rows_scanned >= max_rows:
+                    partial_scan = True
+                    scan_scope = ", at the start of the file"
                     break
                 rows_scanned += 1
 
                 for col, value in row.items():
+                    if col not in column_stats:
+                        continue  # Integrity reports surplus fields in malformed rows.
                     column_stats[col]["total"] += 1
 
                     # Check for missing values
@@ -99,15 +108,24 @@ def _check_csv_quality(csv_file: Path, base_path: Path, config: ValidationConfig
 
                 # Check missing value threshold
                 missing_ratio = stats["missing"] / stats["total"]
-                if missing_ratio >= config.missing_value_threshold:
+                if stats["missing"] and missing_ratio >= config.missing_value_threshold:
+                    if not partial_scan and stats["missing"] == stats["total"]:
+                        message = f"Column '{col}' is completely empty (100% missing values)"
+                        suggestion = f"Consider removing empty column '{col}' or adding data"
+                    else:
+                        message = (
+                            f"Column '{col}' has missing values in {stats['missing']} of "
+                            f"{stats['total']} rows checked ({missing_ratio:.1%}){scan_scope}"
+                        )
+                        suggestion = f"Review missing values in column '{col}'"
                     result.issues.append(
                         ValidationIssue(
                             severity=Severity.WARNING,
                             category=CheckCategory.QUALITY,
                             file=str(csv_file.relative_to(base_path)),
                             column=col,
-                            message=f"Column '{col}' is completely empty (100% missing values)",
-                            suggestion=f"Consider removing empty column '{col}' or adding data",
+                            message=message,
+                            suggestion=suggestion,
                         )
                     )
 

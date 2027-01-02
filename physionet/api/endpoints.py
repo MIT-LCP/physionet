@@ -2,9 +2,10 @@ from html import unescape
 from typing import List, Optional, Iterator
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
-from physionet.api.models import PublishedProject, ProjectVersion, ProjectDetail
 from physionet.api.exceptions import NotFoundError, PhysioNetAPIError
+from physionet.api.models import PublishedProject, ProjectVersion, ProjectDetail, ProjectAccessStatus
 from physionet.citation import Citation, CitationBundle, ProjectBibTeXParser, STANDARD_PHYSIONET_CITATIONS
+from physionet.retry import version_retries
 
 
 class ProjectsAPI:
@@ -12,6 +13,25 @@ class ProjectsAPI:
 
     def __init__(self, client):
         self.client = client
+
+    def get_access_status(self, project_slug: str, version: str = "latest") -> ProjectAccessStatus:
+        """Ask the server whether the current user can download this version.
+
+        ``version='latest'`` is resolved on the server. Requirements are
+        informational; each file request remains independently authorized.
+        """
+        slug = quote(project_slug, safe="")
+        selected_version = quote(version, safe="")
+        response = self.client._make_request(
+            "GET", f"projects/{slug}/versions/{selected_version}/access/"
+        )
+        try:
+            return ProjectAccessStatus.from_dict(response.json())
+        except (KeyError, TypeError, ValueError) as exc:
+            raise PhysioNetAPIError(
+                "Unexpected response from the PhysioNet server for the access status "
+                f"(HTTP {response.status_code}, {response.headers.get('Content-Type') or 'no content type'})."
+            ) from exc
 
     def list_published(self) -> List[PublishedProject]:
         """
@@ -62,30 +82,41 @@ class ProjectsAPI:
 
         return [PublishedProject.from_dict(p) for p in data]
 
-    def list_versions(self, project_slug: str) -> List[ProjectVersion]:
+    def list_versions(self, project_slug: str, retries: int = 3) -> List[ProjectVersion]:
         """
         List all versions of a project.
 
         Args:
             project_slug: Project identifier
+            retries: Number of retries for 502, 503 and 504 responses (0 to
+                disable). Connection errors and timeouts are raised at once.
 
         Returns:
             List of ProjectVersion objects
         """
         endpoint = f"projects/{project_slug}/versions/"
-        response = self.client._make_request("GET", endpoint)
-        data = response.json()
-
-        return [
-            ProjectVersion(
-                slug=v["slug"],
-                title=v["title"],
-                version=v["version"],
-                abstract=v["abstract"],
-                citation=v["citation"],
-            )
-            for v in data
-        ]
+        # One adapter, and so one connection pool, for every project's requests
+        prefix = f"{self.client.api_base}projects/"
+        with version_retries(self.client.session, prefix, retries):
+            response = self.client._make_request("GET", endpoint)
+        try:
+            return [
+                ProjectVersion(
+                    slug=v["slug"],
+                    title=v["title"],
+                    version=v["version"],
+                    abstract=v["abstract"],
+                    citation=v["citation"],
+                )
+                for v in response.json()
+            ]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise PhysioNetAPIError(
+                "Unexpected response from the PhysioNet server for the project versions "
+                f"(HTTP {response.status_code}, {response.headers.get('Content-Type') or 'no content type'})."
+            ) from exc
+        finally:
+            response.close()
 
     def get_details(self, project_slug: str, version: str) -> ProjectDetail:
         """

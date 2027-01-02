@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "physionet"
-version = "0.1.6"
+version = "0.11.0"
 authors = [
   { name="Tom Pollard", email="tpollard@mit.edu" },
 ]
 license = {file = "LICENSE"}
 description = "A collection of tools for working with the PhysioNet repository."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 keywords=["physionet", "mimic", "medical", "dataset"]
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -23,9 +23,15 @@ dependencies = [
     "pandas",
     "openpyxl",
     "requests",
-    "tqdm",
+    "urllib3>=1.26.0",
+    "tqdm>=4.66.0",
     "boto3>=1.26.0",
+    "fsspec>=2025.7.0",
 ]
+
+[project.entry-points."fsspec.specs"]
+# Lets pandas, polars, DuckDB and other fsspec users open physionet:// paths.
+physionet = "physionet.fs:PhysioNetFileSystem"
 
 [project.optional-dependencies]
 dev = [
@@ -51,16 +57,18 @@ homepage = "https://github.com/MIT-LCP/physionet"
 repository = "https://github.com/MIT-LCP/physionet"
 
 [tool.hatch.build.targets.sdist]
+# Allow-list: only these paths go into the source package. Anything else in
+# the working folder (local data, notes, editor settings) is left out, even
+# if it is not git-ignored.
+only-include = [
+    "physionet",
+    "tests",
+    "LICENSE",
+    "README.md",
+    "pyproject.toml",
+    "requirements.txt",
+]
 exclude = [
-    "venv/",
-    "env/",
-    ".venv/",
-    "*.egg-info/",
-    "dist/",
-    "build/",
-    ".pytest_cache/",
-    ".git/",
-    ".github/",
     "__pycache__/",
     "*.pyc",
     ".DS_Store",

@@ -1,3 +1,5 @@
+from unittest.mock import MagicMock
+
 import pytest
 import requests_mock
 from requests.auth import AuthBase
@@ -204,6 +206,18 @@ def test_error_handling_500():
         assert "HTTP 500" in str(exc_info.value)
 
 
+def test_make_request_closes_error_response():
+    client = PhysioNetClient()
+    response = MagicMock(status_code=503)
+    response.json.return_value = {"detail": "Service unavailable"}
+    client.session.request = MagicMock(return_value=response)
+
+    with pytest.raises(PhysioNetAPIError, match="Service unavailable"):
+        client._make_request("GET", "test/")
+
+    response.close.assert_called_once()
+
+
 def test_error_handling_non_json_response():
     """Test error handling with non-JSON error response."""
     client = PhysioNetClient()
@@ -215,6 +229,20 @@ def test_error_handling_non_json_response():
             client._make_request("GET", "test/")
 
         assert "Internal Server Error" in str(exc_info.value)
+
+
+def test_error_handling_html_response_does_not_expose_page():
+    client = PhysioNetClient()
+
+    with requests_mock.Mocker() as m:
+        m.get("https://physionet.org/api/v1/test/", status_code=404,
+              text="<!DOCTYPE html><html>long error page</html>",
+              headers={"Content-Type": "text/html"})
+
+        with pytest.raises(NotFoundError) as exc_info:
+            client._make_request("GET", "test/")
+
+        assert str(exc_info.value) == "HTTP 404"
 
 
 def test_context_manager():

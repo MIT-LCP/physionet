@@ -2,6 +2,7 @@
 
 import pytest
 import csv
+import random
 from pathlib import Path
 
 from physionet.validate import ValidationConfig
@@ -13,6 +14,21 @@ from physionet.validate.checks import (
     check_privacy,
 )
 from physionet.validate.models import Severity, CheckCategory
+
+
+@pytest.mark.parametrize("check", [check_quality, check_privacy])
+def test_sampling_preserves_random_state(tmp_path, check):
+    (tmp_path / "data.csv").write_text("id,value\n1,2\n2,4\n3,6\n4,8\n")
+    config = ValidationConfig(max_rows_to_scan=2, sample_large_files=True)
+
+    original = random.getstate()
+    try:
+        random.seed(123)
+        expected = random.getstate()
+        check(tmp_path, config)
+        assert random.getstate() == expected
+    finally:
+        random.setstate(original)
 
 
 class TestFilesystemChecks:
@@ -266,6 +282,16 @@ class TestIntegrityChecks:
         # Should detect both short and long rows
         assert result.error_count >= 2
 
+    def test_detects_unterminated_quoted_field(self, tmp_path):
+        """Test that an unterminated quoted field is detected."""
+        csv_file = tmp_path / "example.csv"
+        csv_file.write_text('id,note\n1,"hello\n2,world\n')
+
+        config = ValidationConfig()
+        result = check_integrity(tmp_path, config)
+
+        assert any("unexpected end of data" in issue.message.lower() for issue in result.issues)
+
     def test_detects_encoding_issues(self, tmp_path):
         """Test that encoding issues are detected."""
         csv_file = tmp_path / "data.csv"
@@ -276,6 +302,31 @@ class TestIntegrityChecks:
         result = check_integrity(tmp_path, config)
 
         assert any("encoding" in issue.message.lower() for issue in result.issues)
+
+    def test_csv_field_size_limit(self, tmp_path):
+        """Fields at the CSV field size limit pass; one over it warns."""
+        import csv
+
+        limit = csv.field_size_limit()
+        at_limit = tmp_path / "at_limit.csv"
+        at_limit.write_text(f'id,data\n1,{"a" * limit}\n')
+
+        config = ValidationConfig()
+        result = check_integrity(tmp_path, config)
+
+        assert [i for i in result.issues if i.file == "at_limit.csv"] == []
+        assert result.error_count == 0
+
+        over_limit = tmp_path / "over_limit.csv"
+        over_limit.write_text(f'id,data\n1,{"a" * (limit + 1)}\n')
+
+        result2 = check_integrity(tmp_path, config)
+
+        findings = [i for i in result2.issues if i.file == "over_limit.csv"]
+        assert len(findings) == 1
+        assert "field size limit" in findings[0].message.lower()
+        assert findings[0].severity == Severity.WARNING
+        assert result2.error_count == 0
 
 
 class TestQualityChecks:
@@ -314,6 +365,38 @@ class TestQualityChecks:
         # Should NOT flag col2 since it has some data (25%)
         assert not any("col2" in str(issue.column) for issue in result.issues)
 
+    def test_reports_actual_missing_fraction_at_custom_threshold(self, tmp_path):
+        (tmp_path / "data.csv").write_text("id,value\n1,\n2,4\n3,NA\n4,8\n")
+        config = ValidationConfig(missing_value_threshold=0.5)
+
+        result = check_quality(tmp_path, config)
+
+        assert len(result.issues) == 1
+        issue = result.issues[0]
+        assert issue.column == "value"
+        assert issue.message.endswith("2 of 4 rows checked (50.0%)")
+        assert "removing" not in issue.suggestion
+
+    @pytest.mark.parametrize(
+        "sample, scope",
+        [(True, "in a sample of the file's 4 rows"), (False, "at the start of the file")],
+    )
+    def test_empty_sample_does_not_imply_an_empty_column(self, tmp_path, sample, scope):
+        (tmp_path / "data.csv").write_text("id,value\n1,\n2,\n3,\n4,8\n")
+        config = ValidationConfig(max_rows_to_scan=2, sample_large_files=sample)
+
+        result = check_quality(tmp_path, config)
+
+        assert len(result.issues) == 1
+        issue = result.issues[0]
+        assert issue.message.endswith(f"2 of 2 rows checked (100.0%), {scope}")
+        assert "completely empty" not in issue.message
+        assert "removing" not in issue.suggestion
+
+    def test_zero_threshold_skips_complete_columns(self, tmp_path):
+        (tmp_path / "data.csv").write_text("id,value\n1,4\n2,8\n")
+        assert not check_quality(tmp_path, ValidationConfig(missing_value_threshold=0)).issues
+
     def test_detects_out_of_range_values(self, tmp_path):
         """Test that out-of-range values are detected."""
         csv_file = tmp_path / "data.csv"
@@ -342,6 +425,34 @@ class TestPrivacyChecks:
 
         # Dates alone should not be flagged
         assert result.error_count == 0
+
+    @pytest.mark.parametrize("sample_large_files", [False, True])
+    def test_scans_repeated_csv_columns_by_position(self, tmp_path, sample_large_files):
+        (tmp_path / "data.csv").write_text(
+            "contact,contact,age,age\n"
+            "\n"
+            "test@example.org,none,92,40\n"
+            "none,none,30,31\n"
+        )
+        config = ValidationConfig(max_rows_to_scan=1, sample_large_files=sample_large_files)
+
+        result = check_privacy(tmp_path, config)
+
+        assert {issue.column for issue in result.issues} == {"contact", "age"}
+        assert any("email address" in issue.message for issue in result.issues)
+
+    def test_repeated_csv_columns_report_each_pattern_once(self, tmp_path):
+        (tmp_path / "data.csv").write_text(
+            "contact,contact\n"
+            "first@example.org,second@example.org\n"
+            "third@example.org\n"
+        )
+
+        result = check_privacy(tmp_path, ValidationConfig())
+
+        assert len(result.issues) == 1
+        assert result.issues[0].column == "contact"
+        assert "email address" in result.issues[0].message
 
     def test_detects_email_addresses(self, tmp_path):
         """Test that email addresses are detected as PHI."""

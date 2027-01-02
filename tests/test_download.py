@@ -1,6 +1,7 @@
 """Tests for physionet.download module."""
 
 import hashlib
+import threading
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
@@ -11,6 +12,8 @@ download_module = sys.modules["physionet.download"]
 import pytest
 import requests
 import requests_mock as rm
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from physionet.download import (
     DownloadError,
@@ -132,6 +135,32 @@ class TestSelectSource:
         assert source_type == "http"
         assert source_base == "https://physionet.org/files/demo/1.0"
 
+    def test_auto_uses_another_server_without_checking_the_mirror(self):
+        # The mirror only copies physionet.org, so staging or another
+        # deployment must not get production files from S3.
+        client = MagicMock()
+        client.base_url = "https://staging.example.org"
+        with patch("requests.head") as mock_head:
+            source_type, source_base = _select_source(client, "demo", "1.0", "auto", None)
+        mock_head.assert_not_called()
+        assert source_type == "http"
+        assert source_base == "https://staging.example.org/files/demo/1.0"
+
+    def test_auto_checks_the_mirror_for_physionet_org_in_any_case(self):
+        client = MagicMock()
+        client.base_url = "https://PhysioNet.org"
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        with patch("requests.head", return_value=mock_resp) as mock_head:
+            source_type, source_base = _select_source(client, "demo", "1.0", "auto", None)
+        mock_head.assert_called_once()
+        assert source_base == f"{S3_BASE_URL}/demo/1.0"
+
+    def test_aws_source_is_still_used_when_asked_for_with_another_server(self):
+        client = MagicMock()
+        client.base_url = "https://staging.example.org"
+        assert _select_source(client, "demo", "1.0", "aws", None) == ("s3", S3_BUCKET)
+
     def test_auto_s3_check_error_falls_back(self):
         client = MagicMock()
         client.base_url = "https://physionet.org"
@@ -162,6 +191,13 @@ class TestVerifyChecksum:
 
 
 class TestResolveVersion:
+    def test_retries_are_passed_to_version_lookup(self):
+        client = MagicMock()
+        client.projects.list_versions.return_value = [MagicMock(version="1.0")]
+
+        assert _resolve_version(client, "demo", None, retries=0) == "1.0"
+        client.projects.list_versions.assert_called_once_with("demo", retries=0)
+
     def test_latest_version(self):
         client = MagicMock()
         v1 = MagicMock(version="1.0")
@@ -293,37 +329,220 @@ class TestDownloadFile:
             with pytest.raises(ForbiddenError, match="Access denied"):
                 _download_file("https://example.com/file.txt", dest, "hash", session)
 
-    def test_retry_adapter_mounted(self, tmp_path):
-        """Retry adapter is mounted on the session when retries > 0."""
+    def test_response_closed_after_success(self, tmp_path):
+        content = b"file content"
+        expected_hash = hashlib.sha256(content).hexdigest()
+        dest = tmp_path / "output.txt"
+        response = MagicMock()
+        response.status_code = 200
+        response.headers = {"Content-Length": str(len(content))}
+        response.iter_content.return_value = [content]
+        session = MagicMock()
+        session.get.return_value = response
+
+        _download_file("https://example.com/file.txt", dest, expected_hash, session)
+
+        response.close.assert_called_once()
+
+    def test_response_closed_after_http_error(self, tmp_path):
+        dest = tmp_path / "output.txt"
+        response = MagicMock()
+        response.status_code = 404
+        response.headers = {}
+        response.raise_for_status.side_effect = requests.HTTPError("Not found")
+        session = MagicMock()
+        session.get.return_value = response
+
+        with pytest.raises(requests.HTTPError, match="Not found"):
+            _download_file("https://example.com/file.txt", dest, "hash", session)
+
+        response.close.assert_called_once()
+
+    def test_restarted_response_is_closed_once_when_retry_request_fails(self, tmp_path):
+        """A closed range response is not closed again if the restart fails."""
+        dest = tmp_path / "output.txt"
+        dest.write_bytes(b"partial")
+        first_response = MagicMock()
+        first_response.status_code = 206
+        first_response.headers = {"Content-Range": "bytes 8-15/16"}
+        session = MagicMock()
+        session.get.side_effect = [first_response, requests.ConnectionError("restart failed")]
+
+        with pytest.raises(requests.ConnectionError, match="restart failed"):
+            _download_file("https://example.com/file.txt", dest, "fakehash", session)
+
+        first_response.close.assert_called_once()
+
+    def test_retry_adapter_is_scoped_to_download_url(self, tmp_path):
+        """Downloads use a dedicated path adapter and leave shared adapters alone."""
         content = b"file content here"
         expected_hash = hashlib.sha256(content).hexdigest()
         dest = tmp_path / "output.txt"
+        url = "https://example.com/files/demo/1.0/file.txt"
+        session = requests.Session()
+        default_adapter = session.get_adapter("https://")
+        shared_adapter = HTTPAdapter(max_retries=Retry(total=7))
+        session.mount("https://example.com/", shared_adapter)
 
         with rm.Mocker() as m:
-            m.get("https://example.com/file.txt", content=content)
-            session = requests.Session()
-            _download_file("https://example.com/file.txt", dest, expected_hash, session, retries=3)
+            m.get(url, content=content)
+            _download_file(
+                url,
+                dest,
+                expected_hash,
+                session,
+                retries=3,
+                adapter_prefix="https://example.com/files/demo/1.0/",
+            )
 
-        # Verify that retry adapter was mounted (requests_mock overrides it for
-        # the actual request, but we can check it was configured)
-        from requests.adapters import HTTPAdapter
-        adapter = session.get_adapter("https://example.com")
+        download_adapter = session.get_adapter(url)
+        assert download_adapter is not shared_adapter
+        assert download_adapter is not default_adapter
+        assert download_adapter.max_retries.total == 3
+        assert 503 in download_adapter.max_retries.status_forcelist
+        assert download_adapter.max_retries.raise_on_status is False
+        assert session.get_adapter("https://example.com/api/v1/") is shared_adapter
+        assert shared_adapter.max_retries.total == 7
+        assert default_adapter.max_retries.total == 0
+
+    def test_exhausted_status_retries_return_final_response(self, tmp_path):
+        """An exhausted status retry reaches raise_for_status with its response."""
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        dest = tmp_path / "output.txt"
+        state = {"requests": 0}
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                state["requests"] += 1
+                self.send_response(503)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}/file.txt"
+            with pytest.raises(requests.HTTPError) as caught:
+                _download_file(url, dest, "fakehash", requests.Session(), retries=1)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+        assert caught.value.response.status_code == 503
+        assert state["requests"] == 2
+
+    def test_retry_adapter_reused_across_files(self, tmp_path):
+        """The dedicated adapter, and therefore its connection pool, is reused."""
+        content = b"file content here"
+        expected_hash = hashlib.sha256(content).hexdigest()
+        first_dest = tmp_path / "first.txt"
+        second_dest = tmp_path / "second.txt"
+        session = requests.Session()
+        prefix = "https://example.com/files/demo/1.0/"
+        first_url = f"{prefix}first.txt"
+        second_url = f"{prefix}sub/second.txt"
+
+        with rm.Mocker() as m:
+            m.get(first_url, content=content)
+            m.get(second_url, content=content)
+            _download_file(first_url, first_dest, expected_hash, session, retries=3, adapter_prefix=prefix)
+            _download_file(second_url, second_dest, expected_hash, session, retries=3, adapter_prefix=prefix)
+
+        adapter = session.get_adapter(first_url)
+        assert session.get_adapter(second_url) is adapter
         assert adapter.max_retries.total == 3
-        assert 503 in adapter.max_retries.status_forcelist
+
+    def test_retries_zero_disables_cached_download_adapter(self, tmp_path):
+        """retries=0 disables a cached download adapter without replacing it."""
+        content = b"file content here"
+        expected_hash = hashlib.sha256(content).hexdigest()
+        prefix = "https://example.com/files/demo/1.0/"
+        first_url = f"{prefix}first.txt"
+        second_url = f"{prefix}second.txt"
+        first_dest = tmp_path / "first.txt"
+        second_dest = tmp_path / "second.txt"
+        session = requests.Session()
+
+        with rm.Mocker() as m:
+            m.get(first_url, content=content)
+            m.get(second_url, content=content)
+            _download_file(first_url, first_dest, expected_hash, session, retries=3, adapter_prefix=prefix)
+            adapter = session.get_adapter(first_url)
+            poolmanager = adapter.poolmanager
+
+            _download_file(second_url, second_dest, expected_hash, session, retries=0, adapter_prefix=prefix)
+
+        assert session.get_adapter(second_url) is adapter
+        assert adapter.poolmanager is poolmanager
+        assert adapter.max_retries.total == 0
+        assert adapter.max_retries.read is False
+
+    def test_more_specific_adapter_is_left_in_place(self, tmp_path):
+        """A caller's more-specific adapter is not replaced or shadowed per file."""
+        content = b"file content here"
+        expected_hash = hashlib.sha256(content).hexdigest()
+        prefix = "https://example.com/files/demo/1.0/"
+        specific_prefix = f"{prefix}special/"
+        first_url = f"{specific_prefix}first.txt"
+        second_url = f"{specific_prefix}sub/second.txt"
+        first_dest = tmp_path / "first.txt"
+        second_dest = tmp_path / "second.txt"
+        session = requests.Session()
+        caller_adapter = HTTPAdapter(max_retries=Retry(total=7))
+        session.mount(specific_prefix, caller_adapter)
+
+        with rm.Mocker() as m:
+            m.get(first_url, content=content)
+            m.get(second_url, content=content)
+            _download_file(first_url, first_dest, expected_hash, session, retries=3, adapter_prefix=prefix)
+            adapter_count = len(session.adapters)
+            _download_file(second_url, second_dest, expected_hash, session, retries=3, adapter_prefix=prefix)
+
+        assert session.get_adapter(first_url) is caller_adapter
+        assert session.get_adapter(second_url) is caller_adapter
+        assert caller_adapter.max_retries.total == 7
+        assert len(session.adapters) == adapter_count
+        assert first_url not in session.adapters
+        assert second_url not in session.adapters
+
+    def test_retries_zero_leaves_existing_policy_untouched(self, tmp_path):
+        """retries=0 does not overwrite a caller-provided adapter policy."""
+        content = b"file content here"
+        expected_hash = hashlib.sha256(content).hexdigest()
+        dest = tmp_path / "file.txt"
+        url = "https://example.com/files/demo/1.0/file.txt"
+        session = requests.Session()
+        existing_adapter = HTTPAdapter(max_retries=Retry(total=5))
+        session.mount("https://example.com/files/demo/1.0/", existing_adapter)
+
+        with rm.Mocker() as m:
+            m.get(url, content=content)
+            _download_file(url, dest, expected_hash, session, retries=0)
+
+        assert session.get_adapter(url) is existing_adapter
+        assert existing_adapter.max_retries.total == 5
 
     def test_retry_adapter_not_mounted_when_disabled(self, tmp_path):
-        """No retry adapter is mounted when retries=0."""
+        """retries=0 leaves the session's default adapter unchanged."""
         dest = tmp_path / "output.txt"
+        url = "https://example.com/file.txt"
+        session = requests.Session()
+        default_adapter = session.get_adapter(url)
 
         with rm.Mocker() as m:
-            m.get("https://example.com/file.txt", status_code=503)
-            session = requests.Session()
+            m.get(url, status_code=503)
             with pytest.raises(Exception):
-                _download_file("https://example.com/file.txt", dest, "fakehash", session, retries=0)
+                _download_file(url, dest, "fakehash", session, retries=0)
 
-        # Default adapter should have no retries configured
-        adapter = session.get_adapter("https://example.com")
-        assert adapter.max_retries.total == 0
+        assert session.get_adapter(url) is default_adapter
+        assert not hasattr(session, "_physionet_download_adapters")
+        assert default_adapter.max_retries.total == 0
 
     def test_resume_416_valid_checksum(self, tmp_path):
         """File already complete (416 Range Not Satisfiable) with valid checksum."""
@@ -448,6 +667,24 @@ class TestDownload:
         assert "file.csv" in captured.out
         assert "demo v1.0" in captured.out
 
+    def test_download_from_another_server_never_uses_the_mirror(self, tmp_path):
+        file_content = b"staging data"
+        manifest = self._make_manifest([("data.csv", file_content)])
+        versions_response = [
+            {"slug": "demo", "title": "Demo", "version": "1.0", "abstract": "", "citation": ""}
+        ]
+        staging = "https://staging.example.org"
+
+        with rm.Mocker() as m:
+            m.get(f"{staging}/api/v1/projects/demo/versions/", json=versions_response)
+            m.get(f"{staging}/files/demo/1.0/SHA256SUMS.txt", text=manifest)
+            m.get(f"{staging}/files/demo/1.0/data.csv", content=file_content)
+
+            download("demo", version="1.0", output_dir=str(tmp_path), base_url=staging)
+
+        assert all(request.url.startswith(staging) for request in m.request_history)
+        assert (tmp_path / "demo-1.0" / "data.csv").read_bytes() == file_content
+
     def test_download_with_filter(self, tmp_path, capsys):
         manifest = self._make_manifest([
             ("file.csv", b"csv data"),
@@ -521,6 +758,28 @@ class TestDownload:
         assert "Authorization" not in requests_by_url[f"{S3_BASE_URL}/demo/1.0/data.csv"].headers
         assert (tmp_path / "demo-1.0" / "data.csv").read_bytes() == file_content
 
+    def test_physionet_source_sends_credentials_for_manifest_and_file(self, tmp_path):
+        file_content = b"protected data"
+        manifest = self._make_manifest([("data.csv", file_content)])
+        versions_response = [
+            {"slug": "restricted", "title": "Restricted", "version": "1.0", "abstract": "", "citation": ""}
+        ]
+        with rm.Mocker() as mock:
+            mock.get("https://physionet.org/api/v1/projects/restricted/versions/", json=versions_response)
+            mock.get("https://physionet.org/files/restricted/1.0/SHA256SUMS.txt", text=manifest)
+            mock.get("https://physionet.org/files/restricted/1.0/data.csv", content=file_content)
+            download(
+                "restricted", version="1.0", output_dir=str(tmp_path), source="physionet",
+                username="researcher", password="secret",
+            )
+
+        file_requests = [request for request in mock.request_history if "/files/" in request.url]
+        assert len(file_requests) == 2
+        for request in file_requests:
+            assert request.headers["User-Agent"].startswith("PhysioNet-Python-Client/")
+            assert request.headers["Authorization"].startswith("Basic ")
+        assert (tmp_path / "restricted-1.0" / "data.csv").read_bytes() == file_content
+
     def test_download_not_found(self, tmp_path):
         with rm.Mocker() as m:
             m.get("https://physionet.org/api/v1/projects/nonexistent/versions/", status_code=404, json={"error": "Not found"})
@@ -552,6 +811,17 @@ class TestDownload:
         assert exc_info.value.failures[0][0] == "data.csv"
         assert isinstance(exc_info.value.failures[0][1], ForbiddenError)
         assert not (tmp_path / "restricted-1.0" / "data.csv").exists()
+
+    @pytest.mark.parametrize("status", [401, 403])
+    def test_manifest_access_denied_explains_requirements(self, tmp_path, status):
+        versions_response = [
+            {"slug": "restricted", "title": "Restricted", "version": "1.0", "abstract": "", "citation": ""}
+        ]
+        with rm.Mocker() as mock:
+            mock.get("https://physionet.org/api/v1/projects/restricted/versions/", json=versions_response)
+            mock.get("https://physionet.org/files/restricted/1.0/SHA256SUMS.txt", status_code=status)
+            with pytest.raises(ForbiddenError, match="access requirements"):
+                download("restricted", version="1.0", output_dir=str(tmp_path), source="physionet")
 
     def test_download_reports_partial_failure_and_preserves_successes(self, tmp_path):
         good_content = b"good data"
@@ -603,6 +873,7 @@ class TestDownloadFileInterrupt:
             _download_file("https://example.com/file.txt", dest, "fakehash", mock_session)
 
         assert dest.read_bytes() == b"partial data"
+        mock_response.close.assert_called_once()
 
         remainder = b" and the rest"
         full_content = b"partial data" + remainder
@@ -640,7 +911,7 @@ class TestDownloadInterrupt:
 
         call_count = 0
 
-        def mock_download_file(url, dest, expected_hash, session, retries=3):
+        def mock_download_file(url, dest, expected_hash, session, retries=3, adapter_prefix=None, show_progress=True):
             nonlocal call_count
             call_count += 1
             if call_count == 1:
