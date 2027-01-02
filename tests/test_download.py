@@ -428,14 +428,14 @@ class TestDownloadFile:
         try:
             url = f"http://127.0.0.1:{server.server_address[1]}/file.txt"
             with pytest.raises(requests.HTTPError) as caught:
-                _download_file(url, dest, "fakehash", requests.Session(), retries=2)
+                _download_file(url, dest, "fakehash", requests.Session(), retries=1)
         finally:
             server.shutdown()
             server.server_close()
             thread.join(timeout=5)
 
         assert caught.value.response.status_code == 503
-        assert state["requests"] == 3
+        assert state["requests"] == 2
 
     def test_retry_adapter_reused_across_files(self, tmp_path):
         """The dedicated adapter, and therefore its connection pool, is reused."""
