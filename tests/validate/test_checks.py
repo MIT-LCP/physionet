@@ -323,11 +323,14 @@ class TestQualityChecks:
         assert len(result.issues) == 1
         issue = result.issues[0]
         assert issue.column == "value"
-        assert "2 of 4 rows checked (50.0%)" in issue.message
+        assert issue.message.endswith("2 of 4 rows checked (50.0%)")
         assert "removing" not in issue.suggestion
 
-    @pytest.mark.parametrize("sample", [True, False])
-    def test_empty_sample_does_not_imply_an_empty_column(self, tmp_path, sample):
+    @pytest.mark.parametrize(
+        "sample, scope",
+        [(True, "in a sample of the file's 4 rows"), (False, "at the start of the file")],
+    )
+    def test_empty_sample_does_not_imply_an_empty_column(self, tmp_path, sample, scope):
         (tmp_path / "data.csv").write_text("id,value\n1,\n2,\n3,\n4,8\n")
         config = ValidationConfig(max_rows_to_scan=2, sample_large_files=sample)
 
@@ -335,7 +338,7 @@ class TestQualityChecks:
 
         assert len(result.issues) == 1
         issue = result.issues[0]
-        assert "2 of 2 rows checked" in issue.message
+        assert issue.message.endswith(f"2 of 2 rows checked (100.0%), {scope}")
         assert "completely empty" not in issue.message
         assert "removing" not in issue.suggestion
 
