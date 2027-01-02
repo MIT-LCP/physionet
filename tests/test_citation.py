@@ -118,6 +118,26 @@ def test_get_citations_rejects_invalid_latest_redirect(location):
     assert len(mock.request_history) == 1
 
 
+
+@pytest.mark.parametrize(("location", "version"), [
+    ("/mirror/content/demo/2.2/", "2.2"),
+    ("https://example.org/mirror/content/demo/2.2/", "2.2"),
+    ("/content/demo/2.2/", None),
+])
+def test_get_citations_follows_latest_redirect_under_mounted_site(location, version):
+    base = "https://example.org/mirror"
+    with requests_mock.Mocker() as mock:
+        mock.head(f"{base}/content/demo/", status_code=302, headers={"Location": location})
+        mock.get(f"{base}/api/v1/projects/demo/versions/", json=VERSIONS)
+        mock.get(f"{base}/api/v1/projects/demo/versions/2.2/", json=DETAIL)
+        with PhysioNetClient(base_url=base) as client:
+            if version is None:
+                # A redirect out of the mounted site is not the project's latest version
+                with pytest.raises(PhysioNetAPIError, match="Invalid latest-version redirect"):
+                    client.projects.get_citations("demo")
+            else:
+                assert client.projects.get_citations("demo").version == version
+
 def test_cite_prints_project_and_standard_physionet_citation(capsys):
     with requests_mock.Mocker() as mock:
         register_project(mock, page=False)

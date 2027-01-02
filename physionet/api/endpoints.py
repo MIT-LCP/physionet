@@ -152,7 +152,8 @@ class ProjectsAPI:
             response.raise_for_status()
             target = urlsplit(urljoin(latest_url, response.headers.get("Location", "")))
             base = urlsplit(self.client.base_url)
-            prefix = f"/content/{quote(project_slug, safe='')}/"
+            # Keep any path the site is mounted under, such as a mirror's /mirror
+            prefix = urlsplit(latest_url).path
             suffix = target.path[len(prefix):] if target.path.startswith(prefix) else ""
             if (
                 response.status_code != 302
