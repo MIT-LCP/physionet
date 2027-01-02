@@ -2,6 +2,7 @@
 
 import pytest
 import csv
+import random
 from pathlib import Path
 
 from physionet.validate import ValidationConfig
@@ -13,6 +14,21 @@ from physionet.validate.checks import (
     check_privacy,
 )
 from physionet.validate.models import Severity, CheckCategory
+
+
+@pytest.mark.parametrize("check", [check_quality, check_privacy])
+def test_sampling_preserves_random_state(tmp_path, check):
+    (tmp_path / "data.csv").write_text("id,value\n1,2\n2,4\n3,6\n4,8\n")
+    config = ValidationConfig(max_rows_to_scan=2, sample_large_files=True)
+
+    original = random.getstate()
+    try:
+        random.seed(123)
+        expected = random.getstate()
+        check(tmp_path, config)
+        assert random.getstate() == expected
+    finally:
+        random.setstate(original)
 
 
 class TestFilesystemChecks:
