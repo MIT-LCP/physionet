@@ -462,8 +462,8 @@ published checksums.
 | `--checks CATEGORIES` | Comma-separated list of check categories to run. Categories: `filesystem`, `documentation`, `integrity`, `quality`, `privacy`. Default: all. |
 | `--report FILE` | Save the report to a specific path. Use a `.json` extension for JSON output, otherwise Markdown. |
 | `--level {error,warning,info}` | Minimum severity level to display. Default: `info`. |
-| `--no-sampling` | Disable row sampling for large CSV files. Scans all rows (slower but more thorough). |
-| `--max-rows N` | Maximum number of rows to scan per CSV file. Default: 10000. Only applies when sampling is enabled. |
+| `--no-sampling` | Scan every row of large CSV files instead of a sample (slower but more thorough). With `--max-rows`, scan only the first N rows. |
+| `--max-rows N` | Maximum number of rows to scan per CSV file. Default: 10000. A larger file is sampled evenly, or read from the start with `--no-sampling`. |
 | `--no-duplicate-check` | Skip checking files for identical content. Useful when hashing large datasets would take too long. |
 
 **Check categories:**

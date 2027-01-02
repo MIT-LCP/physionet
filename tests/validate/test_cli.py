@@ -127,6 +127,24 @@ Test references.
         # Should exit with error code due to validation errors
         assert result.returncode == 1
 
+    @pytest.mark.parametrize(("options", "flagged"), [
+        (["--no-sampling"], True),
+        (["--no-sampling", "--max-rows", "10"], False),
+    ])
+    def test_cli_no_sampling_scans_every_row(self, tmp_path, options, flagged):
+        """--no-sampling reads past the default 10,000-row limit."""
+        rows = [f"{index},none" for index in range(10_000)] + ["10000,test@example.com"]
+        (tmp_path / "data.csv").write_text("patient_id,email\n" + "\n".join(rows) + "\n")
+
+        result = subprocess.run(
+            [sys.executable, "-m", "physionet", "preflight", str(tmp_path),
+             "--checks", "privacy", "--report", str(tmp_path / "report.json"), *options],
+            capture_output=True,
+            text=True,
+        )
+
+        assert ("email address" in result.stdout) is flagged
+
     def test_cli_shows_help(self):
         """Test that CLI shows help message."""
         result = subprocess.run(
