@@ -155,7 +155,7 @@ def _validate_csv_structure(csv_file: Path, base_path: Path, result: CheckResult
                 # Use default dialect if detection fails
                 dialect = csv.excel
 
-            reader = csv.reader(f, dialect)
+            reader = csv.reader(f, dialect, strict=True)
 
             # Read the first row, which is a header for ordinary CSV files.
             try:
@@ -210,7 +210,7 @@ def _validate_csv_structure(csv_file: Path, base_path: Path, result: CheckResult
             else:
                 # Headerless files have explicit names; validate their first data row.
                 f.seek(0)
-                reader = csv.reader(f, dialect)
+                reader = csv.reader(f, dialect, strict=True)
                 for _ in range(layout.metadata_rows):
                     next(reader, None)
                 expected_cols = len(layout.columns)
@@ -262,6 +262,26 @@ def _validate_csv_structure(csv_file: Path, base_path: Path, result: CheckResult
                 suggestion="Convert file to UTF-8 encoding",
             )
         )
+    except csv.Error as e:
+        error_msg = str(e)
+        if "larger than field limit" in error_msg.lower():
+            result.issues.append(
+                ValidationIssue(
+                    severity=Severity.WARNING,
+                    category=CheckCategory.INTEGRITY,
+                    file=str(csv_file.relative_to(base_path)),
+                    message=f"CSV field exceeds the field size limit: {error_msg}",
+                )
+            )
+        else:
+            result.issues.append(
+                ValidationIssue(
+                    severity=Severity.ERROR,
+                    category=CheckCategory.INTEGRITY,
+                    file=str(csv_file.relative_to(base_path)),
+                    message=f"CSV parse error: {error_msg}",
+                )
+            )
     except Exception as e:
         result.issues.append(
             ValidationIssue(
