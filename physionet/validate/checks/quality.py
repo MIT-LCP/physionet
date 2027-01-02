@@ -68,8 +68,6 @@ def _check_csv_quality(csv_file: Path, base_path: Path, config: ValidationConfig
                     partial_scan = True
                     scan_scope = f", in a sample of the file's {total_rows} rows"
                     # Sample evenly distributed rows
-                    import random
-                    random.seed(42)  # Deterministic sampling
                     step = total_rows / max_rows
                     sampled_indices = [int(i * step) for i in range(max_rows)]
                     rows_to_scan = [all_rows[i] for i in sampled_indices]

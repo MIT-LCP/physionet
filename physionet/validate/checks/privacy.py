@@ -251,8 +251,6 @@ def _check_csv_privacy(
 
                 if total_rows > max_rows:
                     # Sample evenly distributed rows
-                    import random
-                    random.seed(42)  # Deterministic sampling
                     step = total_rows / max_rows
                     sampled_indices = [int(i * step) for i in range(max_rows)]
                     rows_to_scan = [all_rows[i] for i in sampled_indices]
