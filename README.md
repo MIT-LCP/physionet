@@ -1,6 +1,27 @@
 # PhysioNet
 
-A collection of tools for working with the [PhysioNet](https://physionet.org/) repository.
+[![PyPI](https://img.shields.io/pypi/v/physionet)](https://pypi.org/project/physionet/)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://pypi.org/project/physionet/)
+[![Tests](https://github.com/MIT-LCP/physionet/actions/workflows/run-tests.yml/badge.svg?branch=main)](https://github.com/MIT-LCP/physionet/actions/workflows/run-tests.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/MIT-LCP/physionet/blob/main/LICENSE)
+
+A Python package and command-line tool for working with
+[PhysioNet](https://physionet.org/), a repository of biomedical research data.
+With it you can:
+
+- [find and inspect datasets](#find-and-inspect-a-dataset), and
+  [preview their tables](#preview-tables-before-downloading) before downloading
+  anything;
+- [download datasets](#physionet-download) from PhysioNet or its AWS mirror,
+  with checksums, resuming and parallel downloads;
+- [load tables into pandas](#load-a-table), or
+  [open files with pandas, polars, DuckDB and other tools](#open-files-with-pandas-polars-duckdb-and-other-tools)
+  through `physionet://` paths, with a local cache;
+- [sign in](#sign-in-and-check-access) once for restricted and credentialed
+  datasets, and check your access;
+- [cite a dataset](#cite-a-dataset) in text, BibTeX or JSON;
+- [verify](#physionet-verify) that a copy of a dataset is complete and undamaged;
+- [check a dataset before submitting it](#physionet-preflight) to PhysioNet.
 
 ## Installation
 
@@ -8,7 +29,42 @@ A collection of tools for working with the [PhysioNet](https://physionet.org/) r
 pip install physionet
 ```
 
-Requires Python 3.10 or later.
+Or `uv add physionet`. Requires Python 3.10 or later. Some features use optional
+packages: install `pyarrow` to load Parquet files, and `wfdb` for the WFDB
+checks in `physionet preflight`.
+
+## Quick start
+
+```python
+import physionet
+
+# Load a table from an open dataset into a pandas DataFrame
+patients = physionet.load("mimic-iv-demo", "hosp/patients", version="2.2")
+```
+
+```bash
+physionet search "ECG"                          # find datasets
+physionet tables mimic-iv-demo --version 2.2    # list a dataset's tables
+physionet download mimic-iv-demo --version 2.2  # download a dataset
+physionet cite mimic-iv-demo                    # cite it
+physionet login                                 # sign in for restricted datasets
+```
+
+## Contents
+
+- [Command-Line Interface](#command-line-interface): [find](#find-and-inspect-a-dataset),
+  [cite](#cite-a-dataset), [preview](#preview-tables-before-downloading),
+  [download](#physionet-download), [sign in](#sign-in-and-check-access),
+  [doctor](#physionet-doctor), [cache](#physionet-cache),
+  [verify](#physionet-verify), [preflight](#physionet-preflight)
+- [Python API](#python-api): [load a table](#load-a-table),
+  [preview](#preview-a-table),
+  [physionet:// paths](#open-files-with-pandas-polars-duckdb-and-other-tools),
+  [download](#download), [preflight checks](#preflight-checks),
+  [API client](#api-client)
+- [Error handling](#error-handling)
+- [Citing PhysioNet](#citing-physionet)
+- [Contributing](#contributing)
 
 ## Command-Line Interface
 
@@ -63,7 +119,7 @@ that clearly instead of making up author information. The standard
 PhysioNet reference is included in all output formats.
 Check the project page for any additional original publication citations.
 
-In Python, use the existing project client:
+In Python:
 
 ```python
 from physionet import PhysioNetClient
@@ -162,7 +218,17 @@ physionet download mimic-iv-demo --source aws
 
 When using `--source aws`, boto3 discovers credentials automatically via the [standard AWS credential chain](https://docs.aws.amazon.com/sdkref/latest/guide/standardized-credentials.html) (environment variables, `~/.aws/credentials`, IAM roles, etc.). This allows downloading credentialed datasets from S3 without passing PhysioNet credentials.
 
-**Authentication:**
+Downloads support automatic resume, SHA256 checksum verification, and retry on transient errors.
+
+If any selected file fails, the command reports the failed file and exits with status `1`;
+successful files remain in the destination. In Python, `download()` raises
+`DownloadError` with the failed paths and causes. Pressing Ctrl-C exits the command
+with status `130` and leaves the incomplete file in place so a later HTTP download
+can resume it. If the server ignores the resume request, the client downloads the
+file from the beginning. Explicit AWS downloads currently restart incomplete files
+on the next attempt.
+
+### Sign in and check access
 
 Restricted and credentialed datasets need a PhysioNet account that meets the
 dataset's access requirements on its PhysioNet page. The simplest way to use
@@ -268,16 +334,6 @@ PhysioNet credentials are sent only to the configured PhysioNet origin. Requests
 to S3 mirrors or other hosts do not receive them; `--source aws` uses the AWS
 credential chain described above.
 
-Downloads support automatic resume, SHA256 checksum verification, and retry on transient errors.
-
-If any selected file fails, the command reports the failed file and exits with status `1`;
-successful files remain in the destination. In Python, `download()` raises
-`DownloadError` with the failed paths and causes. Pressing Ctrl-C exits the command
-with status `130` and leaves the incomplete file in place so a later HTTP download
-can resume it. If the server ignores the resume request, the client downloads the
-file from the beginning. Explicit AWS downloads currently restart incomplete files
-on the next attempt.
-
 ### `physionet doctor`
 
 Check everything downloads depend on, and get told how to fix what is wrong:
@@ -289,10 +345,10 @@ physionet doctor mimiciv --username USERNAME  # and your account's access to it
 ```
 
 ```
-physionet 0.4.0 · Python 3.12.4 · macOS 15.1
+physionet 0.12.0 · Python 3.12.4 · macOS 15.1
 
 Package
-  ✓ physionet 0.4.0 is the latest release
+  ✓ physionet 0.12.0 is the latest release
   ✓ physionet:// paths are registered with fsspec
 
 Server
@@ -929,15 +985,34 @@ from physionet.api.exceptions import ForbiddenError
 try:
     patients = physionet.load("mimiciv", "hosp/patients", version="3.1")
 except ForbiddenError:
-    print("Set PHYSIONET_USERNAME and PHYSIONET_PASSWORD for an account with access")
+    print("Sign in with `physionet login` as an account with access to this dataset")
 except ConnectionError:
     print("Offline, and this file is not cached yet")
 ```
 
+## Citing PhysioNet
+
+If you use data from PhysioNet, please cite the dataset and PhysioNet.
+`physionet cite SLUG` prints both (see [Cite a dataset](#cite-a-dataset)), and
+each project page on PhysioNet lists any other publications to cite.
+
 ## Contributing
 
-Contributions are welcome!
+Contributions are welcome. Please report bugs and suggest features in the
+[issue tracker](https://github.com/MIT-LCP/physionet/issues), and open a pull
+request for changes.
+
+To set up a development environment and run the tests:
+
+```bash
+git clone https://github.com/MIT-LCP/physionet.git
+cd physionet
+uv run --extra dev pytest
+```
+
+Or, with pip, `pip install -e ".[dev]"` and then `pytest`. The continuous
+integration also runs `flake8 . --select=E9,F63,F7,F82`, which must pass.
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License - see the [LICENSE](https://github.com/MIT-LCP/physionet/blob/main/LICENSE) file for details.
