@@ -54,6 +54,9 @@ def _check_csv_quality(csv_file: Path, base_path: Path, config: ValidationConfig
 
             # Determine if we should sample this file
             rows_scanned = 0
+            partial_scan = False
+            # Says which rows were checked when not all of them were
+            scan_scope = ""
             max_rows = config.max_rows_to_scan
 
             # Sample if enabled and file is large
@@ -62,6 +65,8 @@ def _check_csv_quality(csv_file: Path, base_path: Path, config: ValidationConfig
                 total_rows = len(all_rows)
 
                 if total_rows > max_rows:
+                    partial_scan = True
+                    scan_scope = f", in a sample of the file's {total_rows} rows"
                     # Sample evenly distributed rows
                     import random
                     random.seed(42)  # Deterministic sampling
@@ -76,6 +81,8 @@ def _check_csv_quality(csv_file: Path, base_path: Path, config: ValidationConfig
             for row in rows_to_scan:
                 # Stop if we've hit the limit (when not sampling)
                 if max_rows and not config.sample_large_files and rows_scanned >= max_rows:
+                    partial_scan = True
+                    scan_scope = ", at the start of the file"
                     break
                 rows_scanned += 1
 
@@ -103,15 +110,24 @@ def _check_csv_quality(csv_file: Path, base_path: Path, config: ValidationConfig
 
                 # Check missing value threshold
                 missing_ratio = stats["missing"] / stats["total"]
-                if missing_ratio >= config.missing_value_threshold:
+                if stats["missing"] and missing_ratio >= config.missing_value_threshold:
+                    if not partial_scan and stats["missing"] == stats["total"]:
+                        message = f"Column '{col}' is completely empty (100% missing values)"
+                        suggestion = f"Consider removing empty column '{col}' or adding data"
+                    else:
+                        message = (
+                            f"Column '{col}' has missing values in {stats['missing']} of "
+                            f"{stats['total']} rows checked ({missing_ratio:.1%}){scan_scope}"
+                        )
+                        suggestion = f"Review missing values in column '{col}'"
                     result.issues.append(
                         ValidationIssue(
                             severity=Severity.WARNING,
                             category=CheckCategory.QUALITY,
                             file=str(csv_file.relative_to(base_path)),
                             column=col,
-                            message=f"Column '{col}' is completely empty (100% missing values)",
-                            suggestion=f"Consider removing empty column '{col}' or adding data",
+                            message=message,
+                            suggestion=suggestion,
                         )
                     )
 

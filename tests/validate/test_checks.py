@@ -314,6 +314,38 @@ class TestQualityChecks:
         # Should NOT flag col2 since it has some data (25%)
         assert not any("col2" in str(issue.column) for issue in result.issues)
 
+    def test_reports_actual_missing_fraction_at_custom_threshold(self, tmp_path):
+        (tmp_path / "data.csv").write_text("id,value\n1,\n2,4\n3,NA\n4,8\n")
+        config = ValidationConfig(missing_value_threshold=0.5)
+
+        result = check_quality(tmp_path, config)
+
+        assert len(result.issues) == 1
+        issue = result.issues[0]
+        assert issue.column == "value"
+        assert issue.message.endswith("2 of 4 rows checked (50.0%)")
+        assert "removing" not in issue.suggestion
+
+    @pytest.mark.parametrize(
+        "sample, scope",
+        [(True, "in a sample of the file's 4 rows"), (False, "at the start of the file")],
+    )
+    def test_empty_sample_does_not_imply_an_empty_column(self, tmp_path, sample, scope):
+        (tmp_path / "data.csv").write_text("id,value\n1,\n2,\n3,\n4,8\n")
+        config = ValidationConfig(max_rows_to_scan=2, sample_large_files=sample)
+
+        result = check_quality(tmp_path, config)
+
+        assert len(result.issues) == 1
+        issue = result.issues[0]
+        assert issue.message.endswith(f"2 of 2 rows checked (100.0%), {scope}")
+        assert "completely empty" not in issue.message
+        assert "removing" not in issue.suggestion
+
+    def test_zero_threshold_skips_complete_columns(self, tmp_path):
+        (tmp_path / "data.csv").write_text("id,value\n1,4\n2,8\n")
+        assert not check_quality(tmp_path, ValidationConfig(missing_value_threshold=0)).issues
+
     def test_detects_out_of_range_values(self, tmp_path):
         """Test that out-of-range values are detected."""
         csv_file = tmp_path / "data.csv"
