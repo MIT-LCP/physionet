@@ -155,7 +155,7 @@ def _validate_csv_structure(csv_file: Path, base_path: Path, result: CheckResult
                 # Use default dialect if detection fails
                 dialect = csv.excel
 
-            reader = csv.reader(f, dialect)
+            reader = csv.reader(f, dialect, strict=True)
 
             # Read the first row, which is a header for ordinary CSV files.
             try:
@@ -210,7 +210,7 @@ def _validate_csv_structure(csv_file: Path, base_path: Path, result: CheckResult
             else:
                 # Headerless files have explicit names; validate their first data row.
                 f.seek(0)
-                reader = csv.reader(f, dialect)
+                reader = csv.reader(f, dialect, strict=True)
                 for _ in range(layout.metadata_rows):
                     next(reader, None)
                 expected_cols = len(layout.columns)
@@ -260,6 +260,15 @@ def _validate_csv_structure(csv_file: Path, base_path: Path, result: CheckResult
                 file=str(csv_file.relative_to(base_path)),
                 message="CSV file has encoding issues (not valid UTF-8)",
                 suggestion="Convert file to UTF-8 encoding",
+            )
+        )
+    except csv.Error as e:
+        result.issues.append(
+            ValidationIssue(
+                severity=Severity.ERROR,
+                category=CheckCategory.INTEGRITY,
+                file=str(csv_file.relative_to(base_path)),
+                message=f"CSV file has an unterminated quoted field: {str(e)}",
             )
         )
     except Exception as e:

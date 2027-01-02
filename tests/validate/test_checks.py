@@ -282,6 +282,16 @@ class TestIntegrityChecks:
         # Should detect both short and long rows
         assert result.error_count >= 2
 
+    def test_detects_unterminated_quoted_field(self, tmp_path):
+        """Test that an unterminated quoted field is detected."""
+        csv_file = tmp_path / "example.csv"
+        csv_file.write_text('id,note\n1,"hello\n2,world\n')
+
+        config = ValidationConfig()
+        result = check_integrity(tmp_path, config)
+
+        assert any("unexpected end of data" in issue.message.lower() for issue in result.issues)
+
     def test_detects_encoding_issues(self, tmp_path):
         """Test that encoding issues are detected."""
         csv_file = tmp_path / "data.csv"
