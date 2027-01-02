@@ -1,6 +1,6 @@
 # PhysioNet
 
-A collection of tools for working with the [PhysioNet](http://physionet.org/) repository.
+A collection of tools for working with the [PhysioNet](https://physionet.org/) repository.
 
 ## Installation
 
@@ -472,7 +472,8 @@ published checksums.
   proprietary formats (suggests open alternatives), hidden files, version
   control artifacts, and byte-identical files.
 - **documentation** - Missing or incomplete documentation (e.g. `README.md`).
-- **integrity** - CSV structure, encoding, and duplicate column detection;
+- **integrity** - CSV structure (including unterminated quoted fields), encoding,
+  and duplicate column detection;
   WFDB header syntax, record names, referenced signal and segment files, and
   readability of the first signal frame. Install or upgrade `wfdb` to enable
   the WFDB checks. Preflight warns when WFDB files are present but the checker
